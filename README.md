@@ -27,7 +27,7 @@ bin/process-standards status "${args[@]}"
 bin/process-standards get clause A3-4.3.6 --document "$id" --output "$scratch/index"
 ```
 
-Check for a ready corpus, fresh extractor and fresh document. The Regulations profile always selects Appendix 18 and reports `partial` with 6 of 811 pages. Use `get clause`, `--children`, `search` and `lint` for these six profiles. Tables, figures and unbookmarked subsections can sit inside a clause. Reference links and definitions are unavailable. Check the original PDF for symbols, columns and figures. A short parent heading can have substantial child sections.
+Check for a ready corpus, fresh extractor and fresh document. The Regulations profile always selects Appendix 18 and reports `partial` with 6 of 811 pages. Use `get clause`, `search` and `lint` for these six profiles. Add `--children --json` to `get` to list immediate children, then retrieve each by label. Tables, figures and unbookmarked subsections can sit inside a clause. Reference links and definitions are unavailable. Check the original PDF for symbols, columns and figures. A short parent heading can have substantial child sections.
 
 ## Verification
 

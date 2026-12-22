@@ -10,3 +10,5 @@ export INET_STANDARDS_PAGES="$INET_STANDARDS_CORPUS/documents/ieee80211-2024/pag
 PYTHONPATH=python python3 -B -m unittest discover -s python/inet/standards -t python
 python3 ../worktree-tools/sync-bundles.py
 ```
+
+The [GitHub Actions workflow](.github/workflows/validate.yml) runs fixture-based processor and index integrity tests and checks the portable INET copy against pinned repositories. Checks requiring the local IEEE archive are skipped on GitHub. Use the commands above to include them locally.

@@ -34,6 +34,14 @@ bin/process-standards get clause A3-4.3.6 --document "$id" --output "$scratch/in
 
 Check for a ready corpus, fresh extractor and fresh document. The Regulations profile always selects Appendix 18 and reports `partial` with 6 of 811 pages. Use `get clause`, `search` and `lint` for these profiles. Add `--children --json` to `get` to list immediate children, then retrieve each by label. Tables, figures and unbookmarked subsections can sit inside a clause. Reference links and definitions are unavailable. Check the original PDF for symbols, columns and figures. A short parent heading can have substantial child sections.
 
+To verify several sample clauses in one process, repeat `--clause SOURCE INDEX DOCUMENT LABEL`. Each lookup checks the source, index, extractor and page coverage. The command prints the node IDs in order after all lookups succeed.
+
+```bash
+bin/process-standards check-clauses \
+    --clause "$archive/$id.pdf" "$scratch/index" "$id" A3-4.3.6 \
+    --clause "$archive/rfc9171.pdf" "$archive/processed/rfc9171" rfc9171 5.6
+```
+
 ## RFC Editor text for acoustic models
 
 Use the original text with `--source` in place of `--pdf` for build and status. For example, set `id=rfc791` above and pass `--source "$archive/$id.txt"`. The index covers numbered sections and full text. Page numbers count form-feed sections from one, including front matter. RFC 791 printed page 25 is physical page 31. The manifest retains its existing page field names.

@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/inet-skills
-          ref: 71def1b1384e5286757cdb45c189815c6c66522c
+          ref: 3b27296f2436afa4978d65784a71bbff9848e059
           path: inet-skills
           persist-credentials: false
       - name: Check out worktree-tools

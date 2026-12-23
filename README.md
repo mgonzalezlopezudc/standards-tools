@@ -6,7 +6,7 @@ Use the local archive first. Check status and freshness for the correct source d
 
 ## Maritime and DTN editions
 
-Install Poppler (`pdfinfo`, `pdftotext` and `pdftohtml`). Use the publisher PDF with the file name below. The processor checks its SHA-256 digest and uses the publisher's bookmarks to find headings in the extracted text. Every indexed label must have one matching line on its physical PDF page.
+Install Poppler (`pdfinfo`, `pdftotext` and `pdftohtml`). Use the publisher PDF with the file name below. The processor checks its SHA-256 digest and uses the publisher's bookmarks to find headings in the extracted text. MSC.593(111) has only blank-page bookmarks, so its reviewed outline uses the nine numbered sections of the annex. Every indexed label must have one matching line on its physical PDF page.
 
 | PDF | Indexed pages | Example clause |
 |---|---:|---|
@@ -16,6 +16,11 @@ Install Poppler (`pdfinfo`, `pdftotext` and `pdftohtml`). Use the publisher PDF 
 | [itu-radio-regulations-2024-volume-2.pdf](https://search.itu.int/history/HistoryDigitalCollectionDocLibrary/1.49.48.en.102.pdf#page=332) | 332–337 only | 18 |
 | [rfc9171.pdf](https://www.rfc-editor.org/rfc/rfc9171.pdf) | 53 | 5.6 |
 | [rfc9174.pdf](https://www.rfc-editor.org/rfc/rfc9174.pdf) | 62 | 5.1.2 |
+| [rfc9172.pdf](https://www.rfc-editor.org/rfc/rfc9172.pdf) | 35 | 3 |
+| [rfc9173.pdf](https://www.rfc-editor.org/rfc/rfc9173.pdf) | 51 | A.4 |
+| [rfc9713.pdf](https://www.rfc-editor.org/rfc/rfc9713.pdf) | 5 | 2 |
+| [rfc9758.pdf](https://www.rfc-editor.org/rfc/rfc9758.pdf) | 26 | 4 |
+| [imo-msc-593-111.pdf](https://wwwcdn.imo.org/localresources/en/KnowledgeCentre/IndexofIMOResolutions/MSCResolutions/MSC.593(111).pdf) | 7 | 2 |
 
 ```bash
 archive=$(realpath ../ardora-standards)
@@ -27,7 +32,19 @@ bin/process-standards status "${args[@]}"
 bin/process-standards get clause A3-4.3.6 --document "$id" --output "$scratch/index"
 ```
 
-Check for a ready corpus, fresh extractor and fresh document. The Regulations profile always selects Appendix 18 and reports `partial` with 6 of 811 pages. Use `get clause`, `search` and `lint` for these six profiles. Add `--children --json` to `get` to list immediate children, then retrieve each by label. Tables, figures and unbookmarked subsections can sit inside a clause. Reference links and definitions are unavailable. Check the original PDF for symbols, columns and figures. A short parent heading can have substantial child sections.
+Check for a ready corpus, fresh extractor and fresh document. The Regulations profile always selects Appendix 18 and reports `partial` with 6 of 811 pages. Use `get clause`, `search` and `lint` for these profiles. Add `--children --json` to `get` to list immediate children, then retrieve each by label. Tables, figures and unbookmarked subsections can sit inside a clause. Reference links and definitions are unavailable. Check the original PDF for symbols, columns and figures. A short parent heading can have substantial child sections.
+
+## RFC Editor text for acoustic models
+
+Use the original text with `--source` in place of `--pdf` for build and status. For example, set `id=rfc791` above and pass `--source "$archive/$id.txt"`. The index covers numbered sections and full text. Page numbers count form-feed sections from one, including front matter. RFC 791 printed page 25 is physical page 31. The manifest retains its existing page field names.
+
+| Source | Pages | Example clause |
+|---|---:|---|
+| [rfc791.txt](https://www.rfc-editor.org/rfc/rfc791.txt) | 51 | 3.2 |
+| [rfc1122.txt](https://www.rfc-editor.org/rfc/rfc1122.txt) | 116 | 3.2.1.3 |
+| [rfc3561.txt](https://www.rfc-editor.org/rfc/rfc3561.txt) | 37 | 10 |
+| [rfc3626.txt](https://www.rfc-editor.org/rfc/rfc3626.txt) | 75 | 3.3 |
+| [rfc8259.txt](https://www.rfc-editor.org/rfc/rfc8259.txt) | 16 | 4 |
 
 ## Verification
 

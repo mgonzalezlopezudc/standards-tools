@@ -21,14 +21,14 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/simulation-skills
-          ref: ca8f15ebbe68584bb5d3d3a633fddad9cc956f1f
+          ref: e0d1750efcd0409a6ea2a37538f650362b6bfe1c
           path: simulation-skills
           persist-credentials: false
       - name: Check out inet-skills
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/inet-skills
-          ref: 077f0fe009964ea93bd68b765f64fa22cc47b126
+          ref: c5555b0fb50368e8142949f4f03f7be6e5db7d7c
           path: inet-skills
           persist-credentials: false
       - name: Check out worktree-tools

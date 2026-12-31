@@ -1,0 +1,28 @@
+name: Validate project standards evidence
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the calling project
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: project
+          persist-credentials: false
+      # Use the caller's single workflow pin for the validator as well.
+      - name: Check out the matching standards tools
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: standards-tools
+          persist-credentials: false
+      - name: Check the edition inventory, project register and conformance summary
+        run: standards-tools/bin/standards-conformance project

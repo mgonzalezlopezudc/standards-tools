@@ -242,3 +242,33 @@ Use the five levels from INET's *Derive tests from a standard* guide or
 `undeclared` where no level has been assigned. Keep previous branches and
 builds separate from live assessments. Counts of passed tests cannot assign
 a depth level.
+
+## Validate project evidence in GitHub Actions
+
+ARDORA, RODAS and MIoT can call the [shared workflow](.github/workflows/validate-project.yml)
+from their own verification workflows. Add this job under `jobs`, replacing
+`FULL_COMMIT_SHA` with the published 40-character commit ID of the reviewed
+`standards-tools` revision that contains the workflow.
+
+```yaml
+jobs:
+  standards:
+    permissions:
+      contents: read
+    uses: mgonzalezlopezudc/standards-tools/.github/workflows/validate-project.yml@FULL_COMMIT_SHA
+```
+
+The workflow checks out the caller's event revision and uses the
+[workflow identity](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
+to load the tools from the same commit as the reusable workflow. This
+requires GitHub.com. The job runs `standards-tools/bin/standards-conformance project`
+on a fresh Ubuntu runner. It needs no secrets, private archive or simulator.
+Because the validator runs Python from the calling project, use ordinary
+`pull_request` and `push` events and keep the job read-only.
+
+Commit the project's edition tables, register checks, depth declarations
+and generated summaries before enabling the job. A stale inventory, failed
+project check or outdated summary fails the job. Reproduce the failure
+locally with `bin/standards-conformance PATH_TO_PROJECT`. Review the
+underlying records before refreshing generated files. Verify archive bytes
+separately with `bin/standards-inventory PATH_TO_PROJECT --archive PATH_TO_ARCHIVE`.

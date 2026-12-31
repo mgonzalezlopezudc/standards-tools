@@ -21,21 +21,21 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/simulation-skills
-          ref: f2411c79d53006a6e0587342df8863791883cf8b
+          ref: ca8f15ebbe68584bb5d3d3a633fddad9cc956f1f
           path: simulation-skills
           persist-credentials: false
       - name: Check out inet-skills
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/inet-skills
-          ref: 3b27296f2436afa4978d65784a71bbff9848e059
+          ref: 077f0fe009964ea93bd68b765f64fa22cc47b126
           path: inet-skills
           persist-credentials: false
       - name: Check out worktree-tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/worktree-tools
-          ref: 0ff461d5fab043a0385f9154394cf8e47af141cf
+          ref: c6a3621a08a9b4a5c4851221ba7d886dd1219978
           path: worktree-tools
           persist-credentials: false
       - name: Test the processor and index integrity with local fixtures

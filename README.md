@@ -4,6 +4,48 @@ Use `bin/process-standards` from this directory or the installed command on `PAT
 
 Use the local archive first. Check status and freshness for the correct source document. Build into a fresh output directory because a build replaces the selected index. Keep `inet-standards` and `ardora-standards` separate from this tool. INET's standalone package retains a portable copy of the processor.
 
+## Automotive communications
+
+The shared `inet-standards` archive groups automotive documents by source.
+Use `processed/ieee` for IEEE 802.1, `processed/etsi` for ETSI ITS PDFs,
+`processed/etsi-asn1` for their message definitions and `processed/autosar`
+for E2E, SOME/IP and Classic Platform diagnostics. Each index lists its
+sources in `corpus.json`. Supply
+one `--source` per file when building a replacement index.
+
+```bash
+archive=$(realpath ../inet-standards)
+bin/process-standards get clause 8.6.8.4 --document ieee8021q-2022 --output "$archive/processed/ieee"
+bin/process-standards get table F.1 --document etsi-ts-103324-v2.1.1 --output "$archive/processed/etsi"
+bin/process-standards define SREM --document asn1-srem-pdu-descriptions-v2.3.1 --output "$archive/processed/etsi-asn1"
+bin/process-standards search PRS_SOMEIP_00941 --document autosar-someip-r22-11 --output "$archive/processed/autosar"
+bin/process-standards search SWS_Dcm_00438 --document autosar-dcm-r24-11 --output "$archive/processed/autosar"
+bin/process-standards search SWS_DoIP_00331 --document autosar-doip-r24-11 --output "$archive/processed/autosar"
+bin/process-standards search SWS_CanTp_00315 --document autosar-cantp-r24-11 --output "$archive/processed/autosar"
+```
+
+The processor indexes amendments and corrigenda separately. For AUTOSAR,
+use bookmarks for clause navigation and search for requirement IDs. The
+unversioned Service Discovery file is R21-11. Select `autosar-someip-sd-r22-11`
+to pair it with the R22-11 protocol. Each reviewed ASN.1 module occupies
+one logical page. Use `define` with the release-specific document ID to
+distinguish the CPM and infrastructure versions of a shared type.
+
+### LIN and 5G NR
+
+Use `processed/lin` for LIN 2.2A and `processed/etsi-nr` for the three
+Release 16 PDFs. These indexes follow numbered publisher bookmarks, so
+tables and figures appear within their clauses. Check the PDF for formulas
+and full headings where bookmarks abbreviate them.
+
+```bash
+archive=$(realpath ../inet-standards)
+bin/process-standards get clause 2.3.1.5 --document lin-2.2a --output "$archive/processed/lin"
+bin/process-standards get clause 10.2A --document etsi-ts-138213-v16.11.0 --output "$archive/processed/etsi-nr"
+bin/process-standards get clause 8.1.4 --document etsi-ts-138214-v16.11.0 --output "$archive/processed/etsi-nr"
+bin/process-standards get clause 5.22.1.3.1a --document etsi-ts-138321-v16.13.0 --output "$archive/processed/etsi-nr"
+```
+
 ## Maritime and DTN editions
 
 Install Poppler (`pdfinfo`, `pdftotext` and `pdftohtml`). Use the publisher PDF with the file name below. The processor checks its SHA-256 digest and uses the publisher's bookmarks to find headings in the extracted text. MSC.593(111) has only blank-page bookmarks, so its reviewed outline uses the nine numbered sections of the annex. Every indexed label must have one matching line on its physical PDF page.

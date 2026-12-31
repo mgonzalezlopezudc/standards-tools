@@ -8,6 +8,93 @@ The four sibling directories `inet-standards`, `ardora-standards`, `rodas-standa
 
 Run `bin/process-standards check-archive ../MIoT-standards` to check every source against the local manifests, extractor versions and artifacts. The command fails if any source lacks a full, current index. It also checks files outside the registered profiles, which ordinary build discovery skips. A matching digest verifies the edition's bytes. Consult the original for figures, equations, tables and interpretation.
 
+### Look up repeated IEEE labels
+
+With an explicit document ID, `get` can locate reviewed headings missing
+from the canonical hierarchy. For example, the first command finds a
+clause in 802.11be-2024 whose number also appears in a diagram. The second
+selects the later of two headings on the same page in 802.11-2024.
+
+```sh
+index=../rodas-standards/processed/ieee
+bin/process-standards get clause 36.3.13 --document ieee80211be-2024 --output "$index"
+bin/process-standards get clause 8.3.5.17.3 --document ieee80211-2024 --output "$index" --occurrence 2 --context 180
+```
+
+If several headings remain, omitting `--occurrence` lists the choices
+and exits with an error. Numbering starts at 1 in source order. Table or
+checklist continuations share the preceding heading's number for that label.
+JSON results of type `reviewed-heading` provide verified heading spans only.
+Check the full passage in the original. Hierarchy and reference queries
+and `check-clauses` still require canonical nodes.
+
+The review covers IEEE 802.11-2020, 802.11-2024, 802.11be-2024 and 802.1Q-2022.
+It requires a full extraction matching the reviewed source digest and ordered
+candidate metadata. `lint --json` retains the raw diagnostics and adds
+`heading_review` to matching findings. Its `occurrence` is null for prose
+and diagram labels. No index rebuild is needed.
+
+### Search every extracted page
+
+Use `bin/process-standards get` for a known structural node. When a heading
+is ambiguous, split across lines or absent from the publisher outline,
+search pages directly. Some front matter and unnumbered passages also lie
+outside the structural nodes.
+
+```bash
+bin/standards-pages ../rodas-standards --search 27.3.11.7.3 --document ieee80211-2024
+bin/standards-pages ../rodas-standards --search "transport protocol" --limit 5 --json
+bin/standards-pages ../rodas-standards
+```
+
+Search returns the physical or logical page number, the index directory,
+a character span and a short excerpt. Pass the span to `process-standards get`
+with the returned directory under the archive root as `--output`. A dotted
+identifier matches adjacent tokens. Separate words can occur anywhere on
+the same page. Confirm the heading and any diagrams against the original.
+Keep excerpts and the search database private.
+
+After updating an organization index, run
+`bin/standards-pages ARCHIVE --build`. This checks the source archive, builds
+a temporary SQLite full-text index and verifies it before replacing
+`processed/pages.sqlite`. It includes each full edition once, preserving
+ARDORA's separate six-page Appendix 18 lookup. Blank pages retain their
+positions. Running without flags verifies the existing page index.
+`standards-inventory --archive` also validates it when present.
+
+### Index public evidence
+
+ARDORA, RODAS and MIoT keep public records under
+`doc/project/evidence/standard/<family>/<edition>/`. Use lowercase identifiers
+such as `rfc/rfc9171`, `itu/r-m1371-6` and `3gpp/ts-38212-v16.14.0`.
+Use the publisher or series familiar to readers. The archive path can use a
+different name. For instance, RFC originals live under `source/ietf/`.
+
+* Record each original and processed index in `sources.csv` with columns
+  `document_id,source,manifest,source_sha256,pages`. Both paths are relative
+  to the project archive. Use `all` or one-based page selections such as
+  `332-337`. Keep separate rows for different extractions of the same original.
+* Add `catalog.md` for selected statements and `requirements.csv` or
+  `requirements/*.csv` for the project's register entries. The project's
+  reading guide explains which files are generated and where verdicts live.
+* Record processor-declared amendments in `dependencies.csv` with columns
+  `document_id,relation,target` and relation `amends`. Use `interpretations.md`
+  to point readers to scope decisions and open questions.
+
+From this checkout, run the following checks. The first uses public files
+alone. The second verifies every archive pin and exports available clause,
+table, figure and equation locations into a new directory. It omits source
+text. An empty set of locations produces no file for that category.
+
+```bash
+bin/standards-inventory ../rodas
+bin/standards-inventory ../rodas --archive ../rodas-standards --locations ../rodas/out/standard-locations
+```
+
+Use `--write` after reviewing changes to refresh `index.md` and `inventory.csv`.
+It leaves the edition files and private archive untouched. Use each project's
+register checks to verify the meaning and completeness of the requirement rows.
+
 ### Rebuild one organization
 
 A build replaces its output. Use a fresh directory, then inspect the status and the source list before replacing an archive index. Discovery recognizes registered filenames in a single organization, the source directory or the whole archive. Use one explicit `--source` per file for a subset.
@@ -115,7 +202,43 @@ Use the original text with `--source` in place of `--pdf` for build and status. 
 export INET_STANDARDS_CORPUS="$(realpath ../inet-standards)/processed/ieee"
 export INET_STANDARDS_PAGES="$INET_STANDARDS_CORPUS/documents/ieee80211-2024/pages"
 PYTHONPATH=python python3 -B -m unittest discover -s python/inet/standards -t python
+python3 -B -m unittest discover -s tests
 python3 ../worktree-tools/sync-bundles.py
 ```
 
 The [GitHub Actions workflow](.github/workflows/validate.yml) runs fixture-based processor and index integrity tests and checks the portable INET copy against pinned repositories. Checks requiring the local IEEE archive are skipped on GitHub. Use the commands above to include them locally.
+
+## Compare conformance records
+
+Use `bin/standards-conformance PROJECT` with an ARDORA, RODAS or MIoT
+checkout. It first checks the edition inventory and runs the project's own
+register checks. These commands read the current worktree and do not start a
+simulation. Run them on a trusted local checkout.
+
+```bash
+bin/standards-conformance ../rodas --export ../rodas/out/conformance-register.csv
+bin/standards-conformance ../ardora
+bin/standards-conformance ../MIoT
+bin/standards-conformance ../ardora ../rodas ../MIoT --export ../rodas/out/combined.csv
+```
+
+By default the command checks `doc/project/evidence/conformance/status.md`.
+Use `--write` to refresh it. The optional CSV export requires a new file.
+Each entry has one row even if it cites multiple editions. Keep the project
+as part of the identity when combining exports.
+
+| Dimension | How to read the export |
+| --- | --- |
+| Identity | ARDORA uses a decision ID. MIoT uses catalog and requirement ID. RODAS uses profile, original reference, locator, role and obligation. |
+| Sources | `editions` lists the bound directories. A pin identifies a document. Use `standards-inventory --archive` to verify its bytes. RODAS tracks unpinned editions in `standard/missing-sources.csv`. |
+| Applicability | Selected covers a mapped or in-scope behavior. Conditional, optional, outside, informative and undetermined retain separate meanings. An optional feature can still have execution evidence. |
+| Evidence | Observations, claims, examples and related leads retain their original strength. A related lead alone supplies no execution link. |
+| Execution | `run_records` identifies historical evidence. ARDORA uses campaign observations. RODAS uses matrix history, including changes to inputs. MIoT compares file hashes with review 60 native and script results and review 57 script results. A matching file can contain more than one assertion. |
+| Verdict | Only an explicit assessment supplies verified or partial status. Missing includes unsupported capabilities. Unassessed covers every other open or excluded case. Use `local_status` and `notes` for the original distinction. |
+
+Verification depth belongs to a scoped pass. Maintain `conformance/depth.csv`
+with the profile, scope, target, achieved level and relative evidence link.
+Use the five levels from INET's *Derive tests from a standard* guide or
+`undeclared` where no level has been assigned. Keep previous branches and
+builds separate from live assessments. Counts of passed tests cannot assign
+a depth level.

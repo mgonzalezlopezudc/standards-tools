@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Build, verify or search the extracted pages of a project standards archive."""
+
+import argparse
+import json
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python/inet"))
+from standards import processor
+from archive_pages import documents, lookup, publish, verify
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--build", action="store_true", help="replace only processed/pages.sqlite after verification")
+    action.add_argument("--search", help="search all extracted pages, including front matter")
+    parser.add_argument("--document", help="restrict search to this document ID")
+    parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    root = args.archive.resolve()
+    path = root / "processed/pages.sqlite"
+    if args.limit < 1 or (args.search is None and (args.document or args.json)):
+        parser.error("Use a positive limit. --document and --json require --search.")
+    try:
+        if args.search is None:
+            processor.check_archive(root)
+        docs = documents(root)
+        if args.build:
+            publish(root, docs, path)
+        else:
+            if not path.is_file():
+                raise ValueError(f"Missing {path}. Build with --build.")
+            with closing(sqlite3.connect(path.as_uri() + "?immutable=1", uri=True)) as db:
+                if args.search is not None:
+                    hits = list(lookup(db, root, docs, args.search, args.document, args.limit))
+                    if args.json:
+                        print(json.dumps(hits, ensure_ascii=False))
+                    else:
+                        for hit in hits:
+                            print(f"{hit['output']}  page {hit['page']}  {hit['locator']}\n  {hit['snippet']}")
+                    return
+                verify(db, root, docs)
+        print(f"{path}: {len(docs)} complete documents, {sum(d[3] for d in docs.values())} pages verified")
+    except (ValueError, KeyError, OSError, sqlite3.Error) as error:
+        parser.exit(1, f"error: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

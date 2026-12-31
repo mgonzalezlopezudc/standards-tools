@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Check or publish comparable summaries of the three projects' reviewed registers."""
+
+import argparse
+import csv
+import hashlib
+import subprocess
+import sys
+import tempfile
+from collections import Counter, defaultdict
+from pathlib import Path
+
+
+def read(path):
+    with path.open(encoding="utf-8", newline="") as stream:
+        for i, row in enumerate(csv.DictReader(stream), 2):
+            if None in row or None in row.values():
+                raise ValueError(f"{path}:{i}: wrong number of columns")
+            yield row
+
+
+def run(root, script, *args):
+    subprocess.run([sys.executable, "-B", script, *args], cwd=root, check=True,
+                   stdout=subprocess.DEVNULL)
+
+
+def record(group, reference, locator, role, behavior, editions, applicability, evidence,
+           execution, verdict, local_status, links, notes, run_records=""):
+    return dict(group=group, reference=reference, locator=locator, role=role, behavior=behavior,
+                editions=" ".join(sorted(editions)), applicability=applicability,
+                evidence=evidence, execution=execution, verdict=verdict,
+                local_status=local_status, links=links, notes=notes, run_records=run_records)
+
+
+def ardora(root, standard, scratch):
+    register = scratch / "decisions.csv"
+    run(root, "doc/project/enforcement/campaign.py", "--export", register)
+    editions = {}
+    for part in standard.glob("*/*/requirements/*.csv"):
+        for row in read(part):
+            if row["id"] in editions:
+                raise ValueError(f"Duplicate decision {row['id']}")
+            editions[row["id"]] = part.parents[1].relative_to(standard).as_posix()
+    for r in read(register):
+        status, disposition = r["campaign_verdict"], r["disposition"]
+        scope = {"mapped": "selected", "outside": "outside", "informative": "informative",
+                 "unresolved": "undetermined", "conditional": "conditional", "review": "undetermined"}[disposition]
+        observed = bool(r["observations"])
+        verdict = status if observed else "unassessed"
+        if observed and not set(status.split(" / ")) <= {"verified", "partial", "failed"}:
+            raise ValueError(f"Unexpected campaign verdict {status}")
+        evidence = "observation" if observed else "related" if r["related_checks"] else "none"
+        yield record(r["source"], r["id"], r["clause"] + " · " + r["locator"], r["role"],
+                     r["behavior"], [editions.pop(r["id"])], scope, evidence,
+                     "recorded" if observed else "unlinked", verdict, f"{disposition} / {status}",
+                     r["related_checks"],
+                     " ".join(filter(None, (r["qualification"], r["basis"], r["next_check"]))), r["observations"])
+    if editions:
+        raise ValueError("Campaign omitted registered decisions")
+
+
+def rodas(root, standard, scratch):
+    run(root, "_scripts/conformance-matrix.py", "--out", scratch)
+    bindings = {r["reference"]: r["editions"].split() for r in read(standard / "bindings.csv")}
+    # Use the same five-field identity as the matrix. Multiple roles can share a clause.
+    def key(r):
+        return tuple(r[k] for k in ("profile", "edition", "locator", "role", "obligation"))
+
+    executions = {key(r) for r in read(scratch / "history.csv")}
+    for r in read(scratch / "assessments.csv"):
+        status = r["status"]
+        scope = {"verified": "selected", "partial": "selected", "missing": "selected",
+                 "untested": "selected", "optional": "optional", "unresolved": "undetermined"}[status]
+        verdict = status if status in {"verified", "partial", "missing"} else "unassessed"
+        yield record(*key(r), bindings[r["edition"]], scope, "claim" if r["claims"] else "none",
+                     "recorded" if key(r) in executions else "unlinked", verdict, status,
+                     r["claims"], r["limit"], r["execution"] if key(r) in executions else "")
+
+
+def miot_runs(root):
+    """Match only records that pin the executed file in the same review."""
+    reports = root / "tests/reports/black-box"
+    runs = defaultdict(list)
+
+    def add(path, digest, result):
+        file = root / path
+        if digest and file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() == digest:
+            runs[path].append(result)
+
+    for r in read(reports / "60/native.csv"):
+        if r["debug"] and r["release"]:
+            add(r["file"], r["sha256"], f"60 native debug {r['debug']} release {r['release']}")
+    inputs = (reports / "60/inputs.sha256").read_text(encoding="utf-8").splitlines()
+    hashes = {path: digest for digest, path in (line.split("  ", 1) for line in inputs)}
+    for r in read(reports / "60/checks.csv"):
+        if "revised" in r["library"] and r["debug"] and r["release"]:
+            add(r["check"], hashes.get(r["check"]), f"60 checks debug {r['debug']} release {r['release']}")
+    # Review 57 also includes external capture comparisons without a build mode.
+    hashes = {r["file"]: r["sha256"] for r in read(reports / "57/inventory.csv")}
+    for r in read(reports / "57/checks.csv"):
+        if r["result"]:
+            add(r["source"], hashes.get(r["source"]), f"57 {r['mode']} {r['case']} {r['result']}")
+    return runs
+
+
+def miot(root, standard, scratch):
+    run(root, "tests/quality/check_standards.py")
+    run(root, "doc/project/evidence/standard/requirements.py")
+    editions = defaultdict(set)
+    for path in standard.glob("*/*/requirements.csv"):
+        for r in read(path):
+            editions[r["catalog"], r["requirement"]].add(path.parent.relative_to(standard).as_posix())
+    claims = {r["id"]: r["file"] for r in read(root / "tests/quality/claims.csv")}
+    runs = miot_runs(root)
+    for r in read(root / "tests/quality/requirements.csv"):
+        status = r["scope"]
+        scope = {"example": "selected", "implemented": "selected", "partial": "selected",
+                 "unsupported": "selected", "outside": "outside", "unverified": "undetermined"}[status]
+        files = {claims[c] for c in r["examples"].split()}
+        matched = files & runs.keys()
+        execution = "unlinked" if not matched else "recorded" if matched == files else "some"
+        evidence = "example" if files else "related" if r["related"] else "none"
+        # An example, even with a passing execution, is not a requirement verdict.
+        verdict = "missing" if status == "unsupported" else "unassessed"
+        yield record(r["catalog"], r["requirement"], r["catalog_locator"], "", r["topic"],
+                     editions.pop((r["catalog"], r["requirement"])), scope, evidence,
+                     execution, verdict, status, r["examples"] or r["related"], r["basis"],
+                     " | ".join(f"{path} {' / '.join(runs[path])}" for path in sorted(matched)))
+    if editions:
+        raise ValueError("Edition tables contain unknown requirements")
+
+
+PROJECTS = {
+    "ARDORA": (ardora, "decisions", "[campaign](../../audit/campaign/README.md)",
+               "A recorded execution means the campaign links the decision to an observation. "
+               "A mapped decision can still await review. Related checks alone supply no verdict."),
+    "RODAS": (rodas, "assessments", "[matrix](../../../../tests/reports/conformance/README.md)",
+              "A recorded execution means at least one linked claim has a fixture in matrix history. "
+              "Inspect the matrix for build, input changes and result. A claim can be a regression check. "
+              "An unresolved row can reflect limited source access or uncertain applicability."),
+    "MIoT": (miot, "requirements", "[register](../../../../tests/quality/requirements.csv)",
+             "An example records a reviewed observation for selected inputs. Partial scope can refer to "
+             "a profile limit. Neither establishes a requirement verdict. Recorded means each direct "
+             "example file has a matching hash and a run in [review 60](../../../../tests/reports/black-box/60/README.md) "
+             "or [review 57](../../../../tests/reports/black-box/57/checks.csv). Some means only a subset matches. "
+             "A file match establishes neither a common build nor execution of every branch."),
+}
+
+
+def source_status(standard, editions):
+    if not editions:
+        return "unassigned"
+    missing = [e for e in editions if not (standard / e / "sources.csv").is_file()]
+    return "unpinned" if missing else "pinned"
+
+
+def gaps(standard, rows):
+    pending = {}
+    for r in read(standard / "missing-sources.csv"):
+        edition = r["edition"]
+        if edition in pending or not r["publisher"].startswith("https://") or not r["review"].strip():
+            raise ValueError(f"Invalid source request for {edition}")
+        pending[edition] = r
+    counts = Counter(e for r in rows for e in r["editions"].split() if not (standard / e / "sources.csv").is_file())
+    if counts.keys() != pending.keys():
+        raise ValueError(f"Update missing-sources.csv for {sorted(counts.keys() ^ pending.keys())}")
+    lines = ["## Source gaps", "",
+             "Publisher pages identify editions. Full originals are still needed for these clause checks.",
+             "", "| Edition | Assessments | Review after acquisition |", "| --- | ---: | --- |"]
+    for edition in sorted(counts, key=lambda e: (-counts[e], e)):
+        item = pending[edition]
+        lines.append(f"| [{edition}]({item['publisher']}) · [rows](../standard/{edition}/requirements.csv) "
+                     f"| {counts[edition]} | {item['review']} |")
+    for r in rows:
+        if r["sources"] == "unpinned" and r["verdict"] == "verified":
+            lines += ["", f"**{r['reference']} · {r['locator']}** has a bounded verified result "
+                      f"({r['links']}) without a pinned original. {r['notes']}"]
+    unassigned = sorted({r["reference"] for r in rows if not r["editions"]})
+    if unassigned:
+        lines.extend(["", "References without an assigned standard edition include " +
+                      ", ".join(unassigned) + ". See the [selection notes](depth.md#references-that-need-a-decision)."])
+    return lines
+
+
+def depths(folder):
+    levels = {"undeclared", "survey", "core", "edge", "dynamics", "complete"}
+    seen = set()
+    lines = ["| Profile | Scope | Target | Achieved |", "| --- | --- | --- | --- |"]
+    for row in read(folder / "depth.csv"):
+        key = row["profile"], row["scope"]
+        link = row["evidence"]
+        source = (folder / link.split("#")[0]).resolve()
+        if (key in seen or not all(key) or not {row["target"], row["achieved"]} <= levels
+                or not source.is_relative_to(folder.parent.resolve()) or not source.is_file()):
+            raise ValueError(f"Check depth record and evidence for {key}")
+        seen.add(key)
+        lines.append(f"| [{key[0]}]({link}) | {key[1]} | {row['target']} | {row['achieved']} |")
+    if not seen:
+        raise ValueError("Missing depth declarations")
+    return lines
+
+
+def render(name, standard, rows):
+    _, units, register, explanation = PROJECTS[name]
+    counts = {field: Counter(r[field] for r in rows)
+              for field in ("applicability", "sources", "evidence", "execution", "verdict")}
+    lines = [f"# {name} conformance by profile", "",
+             f"The {register} contains **{len(rows):,} {units}**. Each appears once, including entries "
+             "that cite several [editions](../standard/index.md). Counts describe the selected register. "
+             "Different projects use different units, so these totals cannot measure relative compliance.", "",
+             "| Dimension | Register counts |", "| --- | --- |"]
+    for field, summary in counts.items():
+        labels = " · ".join(f"{key} {n:,}" for key, n in sorted(summary.items()))
+        lines.append(f"| {field.capitalize()} | {labels} |")
+    lines += ["", explanation, "",
+              "Selected means the register addresses that behavior within its stated scope. "
+              "A pin identifies the archived edition. Unlinked means this report has no matching run record. "
+              "Missing denotes an absent or unexposed capability. Unassessed preserves an open verdict, "
+              "including rows outside the selected profile.", "",
+              "## Verification depth", "",
+              *depths(standard.parent / "conformance"), "",
+              "Each [declaration](depth.csv) applies only to its [documented scope](depth.md). "
+              "Record the target before a pass. "
+              "An achieved level requires catalog coverage and the observations specified for that level. "
+              "A failing run can contribute to depth. A passing example alone cannot establish it.", "",
+              "| Level | Evidence needed within the declared scope |", "| --- | --- |",
+              "| 1 Survey | Identify editions and map the model claims, including obsolete claims. |",
+              "| 2 Core | Catalog all mandatory normal paths and boundaries. Run each check and record a verdict. |",
+              "| 3 Edge | Cover all mandatory statements, including prohibitions, with fault and negative checks. |",
+              "| 4 Dynamics | Cover timers and control loops with explicit tolerances and appropriate measurements. |",
+              "| 5 Complete | Cover all options and states, with no unverified behavior left in scope. |", "",
+              "## Register breakdown", "",
+              "The group follows the local register. Run links count rows with at least one matching record. "
+              "The last column preserves local classifications.", "",
+              "| Group | Rows | Selected | Run links | Local status |", "| --- | ---: | ---: | ---: | --- |"]
+    by_group = defaultdict(list)
+    for row in rows:
+        by_group[row["group"]].append(row)
+    for group, items in sorted(by_group.items()):
+        selected = sum(r["applicability"] == "selected" for r in items)
+        executions = sum(r["execution"] != "unlinked" for r in items)
+        statuses = Counter(r["local_status"] for r in items)
+        labels = " · ".join(f"{s} {n}" for s, n in sorted(statuses.items()))
+        lines.append(f"| {group} | {len(items)} | {selected} | {executions} | {labels} |")
+    if name == "RODAS":
+        lines += ["", *gaps(standard, rows)]
+    lines += ["", "## Reproduce", "",
+              "From the project checkout, use the shared tool to check this summary and "
+              "export one row per register entry into a new CSV. The command uses local evidence "
+              "without starting a simulation. Refresh this page with `--write` after reviewing changes.", "",
+              "```sh", "../standards-tools/bin/standards-conformance . --export out/conformance-register.csv",
+              "```", ""]
+    return "\n".join(lines)
+
+
+def project_report(root):
+    standard = root / "doc/project/evidence/standard"
+    candidates = [name for name, marker in (("ARDORA", "doc/project/enforcement/campaign.py"),
+                  ("RODAS", "_scripts/conformance-matrix.py"), ("MIoT", "tests/quality/check_standards.py"))
+                  if (root / marker).is_file()]
+    if len(candidates) != 1:
+        raise ValueError(f"{root}: expected one ARDORA, RODAS or MIoT checkout")
+    name, = candidates
+    subprocess.run([Path(__file__).resolve().with_name("standards-inventory"), root], check=True)
+    (root / "out").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root / "out") as tmp:
+        rows = list(PROJECTS[name][0](root, standard, Path(tmp)))
+    if not rows:
+        raise ValueError("Empty register")
+    for r in rows:
+        r["sources"] = source_status(standard, r["editions"].split())
+        if (r["execution"] == "unlinked") != (not r["run_records"]):
+            raise ValueError(f"Inconsistent execution evidence for {r['reference']}")
+    page = standard.parent / "conformance/status.md"
+    text = render(name, standard, rows)
+    return name, page, text, rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", type=Path, nargs="+", help="one checkout per project")
+    parser.add_argument("--write", action="store_true", help="refresh the public status pages")
+    parser.add_argument("--export", type=Path, help="write the combined register to a new CSV")
+    args = parser.parse_args()
+    try:
+        reports = [project_report(root.resolve()) for root in args.project]
+        if len({name for name, *_ in reports}) != len(reports):
+            parser.error("Provide only one checkout per project to avoid duplicate counts")
+        rows = []
+        for name, page, text, entries in reports:
+            if args.write:
+                page.write_text(text, encoding="utf-8")
+            elif not page.exists() or page.read_text(encoding="utf-8") != text:
+                raise ValueError(f"Stale {page}. Review the register before using --write.")
+            unit = PROJECTS[name][1].removesuffix("s")
+            rows.extend(dict(project=name, unit=unit, **row) for row in entries)
+            print(f"{name}: {len(entries)} {PROJECTS[name][1]}")
+        if args.export:
+            with args.export.open("x", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(rows)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"error: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Index public edition records. Optionally compare them with a private standards archive."""
+
+import argparse
+import csv
+import io
+import json
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+
+def table(fields, rows):
+    stream = io.StringIO()
+    writer = csv.writer(stream, lineterminator="\n")
+    writer.writerow(fields.split())
+    writer.writerows(rows)
+    return stream.getvalue()
+
+
+def read(path):
+    with path.open(encoding="utf-8", newline="") as stream:
+        for i, row in enumerate(csv.DictReader(stream), 2):
+            if None in row or None in row.values():
+                raise ValueError(f"{path}:{i}: invalid column count")
+            yield row
+
+
+def pins(path):
+    rows = list(read(path))
+    if not rows or list(rows[0]) != ["document_id", "source", "manifest", "source_sha256", "pages"]:
+        raise ValueError(f"{path}: expected an edition source manifest")
+    for row in rows:
+        source, manifest = Path(row["source"]), Path(row["manifest"])
+        if (len(source.parts) != 3 or source.parts[0] != "source" or ".." in source.parts
+                or manifest.parts[:2] != ("processed", source.parts[1]) or ".." in manifest.parts
+                or manifest.name != "corpus.json" or not row["document_id"]
+                or not re.fullmatch("[a-f0-9]{64}", row["source_sha256"])
+                or not re.fullmatch(r"all|\d+(-\d+)?(,\d+(-\d+)?)*", row["pages"])):
+            raise ValueError(f"{path}: invalid source pin for {row['document_id']}")
+        yield row
+
+
+def archive_pins(archive):
+    # Reuse the processor's extractor, source and artifact freshness checks.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python/inet"))
+    from standards import processor
+    from archive_pages import check_pages
+    processor.check_archive(archive)
+    if (archive / "processed/pages.sqlite").exists():
+        check_pages(archive)
+    entries, amendments = set(), set()
+    for manifest in sorted((archive / "processed").rglob("corpus.json")):
+        for doc in json.loads(manifest.read_text(encoding="utf-8"))["documents"]:
+            pages = doc["extracted_pdf_pages"]
+            scope = "all" if pages is None else ",".join(map(str, pages))
+            source = Path(doc["source_path"]).relative_to(archive).as_posix()
+            entries.add((doc["document_id"], source, manifest.relative_to(archive).as_posix(),
+                         doc["source_sha256"], scope))
+            amendments.update((doc["document_id"], base) for base in doc["amends"])
+    return entries, amendments
+
+
+def page_selection(value):
+    if value == "all":
+        return value
+    pages = []
+    for span in value.split(","):
+        bounds = list(map(int, span.split("-")))
+        if not 1 <= bounds[0] <= bounds[-1] <= 100000:
+            raise ValueError(f"Invalid page range {span}")
+        pages.extend(range(bounds[0], bounds[-1] + 1))
+    return ",".join(map(str, pages))
+
+
+def locations(archive, target, records):
+    """Export navigation only. Keep publisher text, titles and excerpts out of the tables."""
+    for edition, rows in records.items():
+        sections, objects = [], []
+        for doc, _, manifest, _, _ in rows:
+            nodes = (archive / manifest).parent / "structure" / doc / "nodes.jsonl"
+            with nodes.open(encoding="utf-8") as stream:
+                for line in stream:
+                    node = json.loads(line)
+                    kind = node["kind"]
+                    if kind not in {"clause", "table", "figure", "equation"}:
+                        continue
+                    dest = sections if kind == "clause" else objects
+                    for span in node["source_spans"]:
+                        dest.append((doc, manifest, kind, node["label"], node["parent_id"],
+                                     span["pdf_page_start"], span["pdf_page_end"]))
+        for filename, rows in (("sections.csv", sections), ("objects.csv", objects)):
+            if rows:
+                path = target / edition / filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(table("document_id manifest kind label parent first_page last_page", rows),
+                                encoding="utf-8")
+
+
+def inventory(root, archive, write, export):
+    # The existing cross-edition inventory/ directory also has a sources.csv.
+    # Only edition-level pins enter this register.
+    folders = {p.parent for name in ("sources.csv", "catalog.md", "requirements.csv", "dependencies.csv", "interpretations.md")
+               for p in root.rglob(name) if p.parent != root / "inventory"}
+    folders.update(p.parent.parent for p in root.rglob("requirements/*.csv"))
+    if not folders:
+        raise ValueError(f"No editions found under {root}")
+    sources, rows, seen = {}, [], set()
+    amendments = set()
+    lines = ["# Standards by edition", "", "See the [reading guide](README.md) for scope and reproduction.",
+             "Counts refer to register rows. A single row may appear under several editions.",
+             "A dash means there is no corresponding record here.", "",
+             "| Family | Edition | Sources | Catalog | Requirement rows | Related records |",
+             "| --- | --- | --- | --- | ---: | --- |"]
+    for folder in sorted(folders):
+        edition = folder.relative_to(root).as_posix()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9.-]*", edition):
+            raise ValueError(f"Expected family/edition, found {edition}")
+        family, name = edition.split("/")
+        pin_file = folder / "sources.csv"
+        sources[edition] = []
+        if pin_file.exists():
+            for record in pins(pin_file):
+                key = (record["document_id"], record["manifest"])
+                if key in seen:
+                    raise ValueError(f"{edition}: duplicate archive document {key}")
+                seen.add(key)
+                sources[edition].append((record["document_id"], record["source"], record["manifest"],
+                                         record["source_sha256"], page_selection(record["pages"])))
+        dependencies = folder / "dependencies.csv"
+        if dependencies.exists():
+            local_ids = {pin[0] for pin in sources[edition]}
+            for row in read(dependencies):
+                pair = row["document_id"], row["target"]
+                if (row["relation"] != "amends" or pair[0] not in local_ids or not pair[1]
+                        or pair[0] == pair[1] or pair in amendments):
+                    raise ValueError(f"{edition}: invalid amendment {pair}")
+                amendments.add(pair)
+        req = folder / "requirements.csv"
+        parts = sorted((folder / "requirements").glob("*.csv"))
+        if parts and req.exists():
+            raise ValueError(f"{edition}: use one requirements file or split files")
+        count = sum(1 for path in (parts or ([req] if req.exists() else [])) for _ in read(path))
+        catalog = folder / "catalog.md"
+        notes = folder / "interpretations.md"
+
+        def link(path, label):
+            return f"[{label}]({path.relative_to(root).as_posix()})" if path.exists() else "—"
+        related = ", ".join(link(path, label) for path, label in
+                            [(dependencies, "Dependencies"), (notes, "Interpretations")] if path.exists())
+        req_path = folder / "requirements" if parts else req
+        lines.append(f"| {family} | [{name}]({edition}/) | {link(pin_file, 'Pins')} | "
+                     f"{link(catalog, 'Statements')} | {link(req_path, count)} | {related or '—'} |")
+        rows.append((family, name, edition, len(sources[edition]), count,
+                     *(p.relative_to(root).as_posix() if p.exists() else "" for p in (pin_file, catalog, req_path, dependencies, notes))))
+    if archive:
+        actual, archive_amendments = archive_pins(archive)
+        if amendments != archive_amendments:
+            raise ValueError(f"Amendments differ from archive: {sorted(amendments ^ archive_amendments)}")
+        expected = {pin for edition in sources.values() for pin in edition}
+        if actual != expected:
+            raise ValueError(f"Archive differs from edition pins. Missing or changed: {sorted(expected - actual)}. "
+                             f"Unregistered: {sorted(actual - expected)}")
+    outputs = {"index.md": "\n".join(lines) + "\n",
+               "inventory.csv": table("family edition path pins rows sources catalog requirements dependencies interpretations", rows)}
+    for name, content in outputs.items():
+        path = root / name
+        if write:
+            path.write_text(content, encoding="utf-8")
+        elif not path.exists() or path.read_text(encoding="utf-8") != content:
+            raise ValueError(f"Stale {path}. Review edition changes before using --write.")
+    if export:
+        export.mkdir(parents=True, exist_ok=False)
+        locations(archive, export, sources)
+    print(f"{root}: {len(rows)} editions, {len(seen)} index entries, {sum(r[4] for r in rows)} requirement rows")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", type=Path, help="simulation checkout")
+    parser.add_argument("--archive", type=Path, help="verify sources and indexes in this project archive")
+    parser.add_argument("--locations", type=Path, help="export section and object locators into a new directory")
+    parser.add_argument("--write", action="store_true", help="refresh index.md and inventory.csv only")
+    args = parser.parse_args()
+    if args.locations and not args.archive:
+        parser.error("--locations requires --archive")
+    try:
+        inventory(args.project / "doc/project/evidence/standard",
+                  args.archive.resolve() if args.archive else None, args.write, args.locations)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        parser.exit(1, f"error: {error}\n")

@@ -100,6 +100,69 @@ class ConformanceTest(unittest.TestCase):
         self.assertEqual(entry["execution"], "some")
         self.assertNotIn("b.test", entry["run_records"])
 
+    def test_miot_paired_results_stay_with_their_snapshot(self):
+        archive = self.root / "tests/reports/black-box"
+        for name in ("57/inventory.csv", "57/checks.csv", "60/inputs.sha256", "60/checks.csv"):
+            (archive / name).parent.mkdir(parents=True, exist_ok=True)
+            (archive / name).touch()
+        fixture = self.root / "a.test"
+        fixture.write_bytes(b"fixture")
+        digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
+        debug = dict(file=fixture.name, sha256=digest, mode="debug", result="PASS", revision="first")
+        release = dict(debug, mode="release", result="FAIL")
+        path = archive / "62/checks.csv"
+        self.table(path, debug, dict(release, revision="second"), dict(release, sha256="stale"))
+        self.table(archive / "62/scripts.csv", release)
+        self.table(archive / "63/checks.csv", release)
+        self.assertFalse(TOOL["miot_runs"](self.root))
+
+        self.table(path, debug, release)
+        self.assertEqual(TOOL["miot_runs"](self.root)[fixture.name],
+                         ["62 checks at first debug PASS release FAIL"])
+        self.table(path, debug, debug)
+        with self.assertRaisesRegex(ValueError, "repeated mode"):
+            TOOL["miot_runs"](self.root)
+
+        for outcome in ("", "SKIP"):
+            self.table(path, dict(debug, result=outcome), release)
+            self.assertFalse(TOOL["miot_runs"](self.root))
+        self.table(archive / "66/checks.csv", *(
+            dict(file=fixture.name, sha256=digest, mode=mode, result="PASS")
+            for mode in ("release", "debug")))
+        self.table(archive / "67/native.csv",
+                   dict(file=fixture.name, sha256=digest, debug="FAIL", release="PASS"))
+        self.assertEqual(TOOL["miot_runs"](self.root)[fixture.name],
+                         ["66 checks debug PASS release PASS", "67 native debug FAIL release PASS"])
+        fixture.write_bytes(b"other")
+        self.assertFalse(TOOL["miot_runs"](self.root))
+
+    def test_miot_offline_capture_requires_both_sources_and_matching_cases(self):
+        archive = self.root / "tests/reports/black-box"
+        for name in ("57/inventory.csv", "57/checks.csv", "60/inputs.sha256", "60/checks.csv"):
+            (archive / name).parent.mkdir(parents=True, exist_ok=True)
+            (archive / name).touch()
+        review = archive / "61"
+        self.table(review / "claims.csv", dict(id="c", file="check.py"))
+        self.table(review / "peers.csv", dict(method="offline", harness="check.py", file="a.test"))
+        for name in ("check.py", "a.test"):
+            (self.root / name).write_text(name)
+        debug = dict(claim="c", mode="debug", result="PASS", revision="first", scenario="1",
+                     raw="True", seed_set="0", decoder="decoder", capture_sha256="capture",
+                     checker_sha256=hashlib.sha256(b"check.py").hexdigest(),
+                     fixture_sha256=hashlib.sha256(b"a.test").hexdigest())
+        release = dict(debug, mode="release")
+        self.table(review / "sender.csv", debug, dict(release, scenario="2"),
+                   dict(release, capture_sha256="other"))
+        self.assertFalse(TOOL["miot_runs"](self.root))
+        self.table(review / "sender.csv", debug, release)
+        runs = TOOL["miot_runs"](self.root)
+        self.assertEqual(list(runs), ["check.py"])
+        self.assertIn("offline decoder c scenario=1", runs["check.py"][0])
+        for name in ("check.py", "a.test"):
+            (self.root / name).write_text("stale")
+            self.assertFalse(TOOL["miot_runs"](self.root))
+            (self.root / name).write_text(name)
+
     def test_rodas_same_locator_different_roles_and_missing_source(self):
         self.table(self.standard / "bindings.csv", dict(reference="Spec", editions="example/1"))
         row = dict(profile="A", edition="Spec", locator="1", role="sender",

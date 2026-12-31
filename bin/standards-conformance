@@ -77,6 +77,23 @@ def rodas(root, standard, scratch):
                      r["claims"], r["limit"], r["execution"] if key(r) in executions else "")
 
 
+def miot_capture_checks(root, path):
+    """Review 61 pins the offline checker and the fixture that produced each capture."""
+    claims = {r["id"]: r["file"] for r in read(path.with_name("claims.csv"))}
+    fixtures = {r["harness"]: r["file"] for r in read(path.with_name("peers.csv"))
+                if r["method"] == "offline"}
+    for row in read(path):
+        checker = claims[row["claim"]]
+        fixture = root / fixtures[checker]
+        if not fixture.is_file() or hashlib.sha256(fixture.read_bytes()).hexdigest() != row["fixture_sha256"]:
+            continue
+        if not row["capture_sha256"] or not row["revision"]:
+            continue
+        case = (f"offline {row['decoder']} {row['claim']} scenario={row['scenario']} "
+                f"raw={row['raw']} seed={row['seed_set']} capture={row['capture_sha256']}")
+        yield dict(row, file=checker, sha256=row["checker_sha256"], case=case)
+
+
 def miot_runs(root):
     """Match only records that pin the executed file in the same review."""
     reports = root / "tests/reports/black-box"
@@ -87,18 +104,51 @@ def miot_runs(root):
         if digest and file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() == digest:
             runs[path].append(result)
 
-    for r in read(reports / "60/native.csv"):
-        if r["debug"] and r["release"]:
-            add(r["file"], r["sha256"], f"60 native debug {r['debug']} release {r['release']}")
+    # Preserve failures as executions. A skipped run supplies no observation.
+    completed = {"PASS", "FAIL"}
+
+    # Native tables carry both outcomes on one row. Later script and
+    # follow-up tables have separate rows, sometimes for two revisions
+    # of the same fixture (e.g. review 62). Never pair across snapshots.
+    for review in sorted(reports.iterdir()):
+        if not review.name.isdecimal() or int(review.name) < 60 or not review.is_dir():
+            continue
+        native = review / "native.csv"
+        if native.exists():
+            for r in read(native):
+                if r["debug"] in completed and r["release"] in completed:
+                    add(r["file"], r["sha256"],
+                        f"{review.name} native debug {r['debug']} release {r['release']}")
+        if review.name == "60":
+            continue  # The checks table uses a separate hash manifest below.
+        for table in ("scripts", "checks", "sender"):
+            path = review / f"{table}.csv"
+            if not path.exists():
+                continue
+            pairs = defaultdict(dict)
+            rows = miot_capture_checks(root, path) if table == "sender" else read(path)
+            for r in rows:
+                key = r["file"], r["sha256"], r.get("revision", ""), r.get("case", "")
+                mode = r["mode"]
+                if mode not in {"debug", "release"} or mode in pairs[key]:
+                    raise ValueError(f"{path}: unexpected or repeated mode {mode} for {r['file']}")
+                pairs[key][mode] = r["result"]
+            for (file, digest, revision, case), results in pairs.items():
+                if results.get("debug") in completed and results.get("release") in completed:
+                    source = f"{review.name} {table}" + (f" at {revision}" if revision else "")
+                    if case:
+                        source += f" {case}"
+                    add(file, digest, f"{source} debug {results['debug']} release {results['release']}")
+
     inputs = (reports / "60/inputs.sha256").read_text(encoding="utf-8").splitlines()
     hashes = {path: digest for digest, path in (line.split("  ", 1) for line in inputs)}
     for r in read(reports / "60/checks.csv"):
-        if "revised" in r["library"] and r["debug"] and r["release"]:
+        if "revised" in r["library"] and r["debug"] in completed and r["release"] in completed:
             add(r["check"], hashes.get(r["check"]), f"60 checks debug {r['debug']} release {r['release']}")
     # Review 57 also includes external capture comparisons without a build mode.
     hashes = {r["file"]: r["sha256"] for r in read(reports / "57/inventory.csv")}
     for r in read(reports / "57/checks.csv"):
-        if r["result"]:
+        if r["result"] in completed or r["result"] == "detected":
             add(r["source"], hashes.get(r["source"]), f"57 {r['mode']} {r['case']} {r['result']}")
     return runs
 
@@ -141,8 +191,11 @@ PROJECTS = {
     "MIoT": (miot, "requirements", "[register](../../../../tests/quality/requirements.csv)",
              "An example records a reviewed observation for selected inputs. Partial scope can refer to "
              "a profile limit. Neither establishes a requirement verdict. Recorded means each direct "
-             "example file has a matching hash and a run in [review 60](../../../../tests/reports/black-box/60/README.md) "
-             "or [review 57](../../../../tests/reports/black-box/57/checks.csv). Some means only a subset matches. "
+             "example file matches a [reviewed run](../../../../tests/reports/README.md) by SHA-256. "
+             "The reader uses review 57 and paired debug and release results from review 60 onward. "
+             "The [offline capture checks](../../../../tests/reports/black-box/61/sender.csv) "
+             "match both the checker and the originating fixture. Some means only a subset matches. "
+             "Inspect the exported run records for outcomes. "
              "A file match establishes neither a common build nor execution of every branch."),
 }
 

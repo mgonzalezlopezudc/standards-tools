@@ -233,8 +233,20 @@ as part of the identity when combining exports.
 | Sources | `editions` lists the bound directories. A pin identifies a document. Use `standards-inventory --archive` to verify its bytes. RODAS tracks unpinned editions in `standard/missing-sources.csv`. |
 | Applicability | Selected covers a mapped or in-scope behavior. Conditional, optional, outside, informative and undetermined retain separate meanings. An optional feature can still have execution evidence. |
 | Evidence | Observations, claims, examples and related leads retain their original strength. A related lead alone supplies no execution link. |
-| Execution | `run_records` identifies historical evidence. ARDORA uses campaign observations. RODAS uses matrix history, including changes to inputs. MIoT compares file hashes with review 60 native and script results and review 57 script results. A matching file can contain more than one assertion. |
+| Execution | `run_records` identifies historical evidence. ARDORA uses campaign observations. RODAS uses matrix history, including changes to inputs. MIoT matches the current example file against the SHA-256 digest recorded with the run. A matching file can contain more than one assertion. |
 | Verdict | Only an explicit assessment supplies verified or partial status. Missing includes unsupported capabilities. Unassessed covers every other open or excluded case. Use `local_status` and `notes` for the original distinction. |
+
+For MIoT, review 57 includes offline comparisons and uses its inventory for
+source hashes. Review 60 records revised script results against a separate
+manifest. From review 60 onward, native tables record both modes together.
+Later `checks.csv` and `scripts.csv` tables pair debug and release by review,
+table, revision when supplied, file and digest. A missing mode leaves that
+pair unlinked. For review 61, `sender.csv` records offline analysis of
+archived captures. Match the checker through the review's claim ID and the
+originating fixture through its peer table. Both source hashes must match.
+Pair only the same scenario, raw setting, seed, decoder and capture digest.
+The export retains the outcomes, including failures. It does
+not infer a common build or a requirement verdict from matching files.
 
 Verification depth belongs to a scoped pass. Maintain `conformance/depth.csv`
 with the profile, scope, target, achieved level and relative evidence link.

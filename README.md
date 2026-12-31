@@ -25,14 +25,70 @@ If several headings remain, omitting `--occurrence` lists the choices
 and exits with an error. Numbering starts at 1 in source order. Table or
 checklist continuations share the preceding heading's number for that label.
 JSON results of type `reviewed-heading` provide verified heading spans only.
-Check the full passage in the original. Hierarchy and reference queries
-and `check-clauses` still require canonical nodes.
+Check the full passage in the original. Hierarchy queries and
+`check-clauses` still require canonical nodes.
 
-The review covers IEEE 802.11-2020, 802.11-2024, 802.11be-2024 and 802.1Q-2022.
-It requires a full extraction matching the reviewed source digest and ordered
+For citations to repeated labels, `refs` reports `reviewed-heading` when
+the source offset, edition text and heading review match. The JSON
+`target` contains the heading spans and occurrence number, and
+`target_node_id` stays null. To trace the citations back, use
+`referenced-by` with the same occurrence number.
+
+```sh
+bin/process-standards refs clause AH.3.1 --document ieee80211be-2024 --output "$index"
+bin/process-standards referenced-by figure AH-10 --document ieee80211be-2024 --occurrence 1 --output "$index"
+```
+
+These queries leave stored reference records and lint counts unchanged.
+When the embedded destination conflicts with the prose, the outgoing
+reference stays unresolved. Inspect `heading_candidates.prose` and
+`heading_candidates.pdf_link` in the JSON result. Neither candidate
+counts as an incoming edge.
+
+The INET and RODAS archives share the reviews for IEEE 802.11-2020,
+802.11-2024, 802.11be-2024 and 802.1Q-2022. In the RODAS IEEE index,
+use `--occurrence 1` or `--occurrence 2` for IEEE 802.3-2022 clauses
+30.12.3.1.24 through 30.12.3.1.31 and 45.2.7.11.9.
+
+The INET IEEE index also covers the following labels. Page numbers count
+from the PDF cover.
+
+| Edition | Label | Lookup |
+| --- | --- | --- |
+| 802.11-2012 | Clause 6.3.42.2 and subclauses .1 through .4 | Occurrence 1 is the request on page 320. Occurrence 2 is the confirmation on page 321. |
+| 802.11-2012 | Clauses 11.5.9.3 and 18 | Omit `--occurrence` to reach pages 1326 and 1681, respectively. |
+| 802.11ax-2021 | Table 9-277 | Occurrence 1 covers power units on page 162. Occurrence 2 covers the power count on page 164. |
+| 802.11e-2005 | Clauses 7.2.3.4 and 9.9.2.1 | Omit `--occurrence` to reach pages 58 and 108, respectively. |
+
+```sh
+index=../inet-standards/processed/ieee
+bin/process-standards get table 9-277 --document ieee80211ax-2021 --output "$index" --occurrence 2
+bin/process-standards get clause 18 --document ieee80211-2012 --output "$index"
+```
+
+Each review requires a full extraction matching the source digest and ordered
 candidate metadata. `lint --json` retains the raw diagnostics and adds
-`heading_review` to matching findings. Its `occurrence` is null for prose
-and diagram labels. No index rebuild is needed.
+`heading_review` to matching findings. Its `occurrence` is null for prose,
+diagram labels and references within table cells. No index rebuild is needed.
+
+### Choose the GTK definition in IEEE 802.11-2020
+
+The group temporal key (GTK) appears in two definitions. Use occurrence 1
+for clause 3.1 on PDF page 163 or occurrence 2 for clause 3.2 on page 184.
+Omitting the selector lists both choices. The INET and RODAS indexes
+support the same commands.
+
+```sh
+index=../rodas-standards/processed/ieee
+bin/process-standards define 'group temporal key (GTK)' --document ieee80211-2020 --occurrence 1 --output "$index"
+bin/process-standards get definition 'group temporal key (GTK)' --document ieee80211-2020 --occurrence 2 --output "$index" --json
+```
+
+Each `reviewed-definition` result contains the complete paragraph, its
+source locator and its occurrence number. The processor checks the full
+edition fingerprint and the selected paragraph hash. The two entries
+remain separate, so neither has a canonical definition ID. The original
+ambiguity remains visible in `lint`.
 
 ### Search every extracted page
 
@@ -110,6 +166,39 @@ bin/process-standards get clause 4.2 --document rfc7252 --output "$scratch/ietf"
 The additional editions listed in `python/inet/standards/editions.py` support full-text search and `get page NUMBER` for nonempty pages. PDFs use physical pages, RFC text uses form feeds, and HTML uses one logical page. Numbered headings and bookmarks supply clause labels where available. Supporting code and unnumbered reference material use page search. These profiles omit inferred cross-references. The text editions of RFCs 9171 and 9174 use IDs ending in `-text` so they can coexist with the PDFs.
 
 ## Automotive communications
+
+Building IEEE 1588-2019 together with IEEE 802.1AS-2020 enables the
+automotive heading and citation reviews. A reviewed qualifier applies
+only at its recorded offset in the matching extracted text. An undated
+reference without a declared base remains a candidate. The combined
+index also distinguishes the 802.11be-2024 Data field heading on PDF
+page 814 from the diagram on page 684.
+
+For a disputed citation, `refs --json` can include a `citation_review`
+with a verdict, evidence in `note`, indexed `passages` and any `unavailable`
+node IDs. For example, IEEE 802.1AS-2020 Cor 1 amends the reference
+to 6.3.3.2 in clause 12.5.1.2. That citation receives a `corrigendum`
+verdict while the similar note in 12.5.1.4.5 receives only `related`
+context. An `open` verdict leaves the intended destination uncertain.
+The printed citation stays unresolved and creates no reverse link.
+
+IEEE citations to NIST SP 800-56A Rev. 2, the 2004 POSIX time zone
+definition and ISO/IEC 7498-1:1994 use the sibling `nist`, `opengroup`
+and `iso` indexes. A missing sibling leaves the printed citation unresolved.
+The POSIX source covers only Chapter 8. Rebuilding the ISO scan requires
+the archive's digest-checked `transcriptions/iso/isoiec7498-1-1994.txt`.
+
+The ETSI index uses the published headings of EN 302 571 V2.1.1,
+TR 103 300-1 V2.3.1 and TS 103 300-2 V2.3.1 to resolve qualified
+citations. An undated citation with multiple indexed versions requires
+an edition check.
+
+For ETSI EN 303 797 clauses 4.2 and 4.3.5, `refs` and `referenced-by`
+join four reviewed citations across sibling `etsi` and `ieee` indexes.
+The JSON results identify both indexes. Standalone exports and lint
+counts remain local to each organization. GeoNetworking references to
+Part 4-1 without a release list the available candidates. Confirm the
+applicable release before citing it.
 
 Use `rodas-standards` for RODAS and `inet-standards` for INET. The ETSI index combines ITS PDFs, ASN.1 modules and 5G specifications. Each index lists its sources in `corpus.json`.
 
@@ -201,6 +290,7 @@ Use the original text with `--source` in place of `--pdf` for build and status. 
 ```bash
 export INET_STANDARDS_CORPUS="$(realpath ../inet-standards)/processed/ieee"
 export INET_STANDARDS_PAGES="$INET_STANDARDS_CORPUS/documents/ieee80211-2024/pages"
+export RODAS_STANDARDS_CORPUS="$(realpath ../rodas-standards)/processed/ieee"
 PYTHONPATH=python python3 -B -m unittest discover -s python/inet/standards -t python
 python3 -B -m unittest discover -s tests
 python3 ../worktree-tools/sync-bundles.py
